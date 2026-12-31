@@ -188,18 +188,3 @@ python -B -m unittest discover -s tests -p test_compat.py -v
 
 With the Python implementation supplied, the suite also checks interoperability in both directions. CI runs the Rust-only integration cases on Windows and Linux; Git-dependent cases require Git.
 
-## البدء السريع بالعربية
-
-- على Windows شغّل `project-splitter-gui.exe`، ثم افتح **Pack a project** واختر مجلد المشروع ومجلد إخراج خارج المشروع.
-- اضغط **Preview files** وراجع الملفات بحثًا عن كلمات المرور والمفاتيح والبيانات الخاصة، ثم اضغط **Create parts**. التصفية حسب اسم الملف لا تكشف الأسرار داخل المحتوى.
-- أرسل **جميع الأجزاء مع ملف `manifest.json`** دون تغيير أسمائها. يمكن إرفاقها بإصدار على GitHub Releases.
-- لإعادة التجميع افتح **Check / rebuild** واختر ملف manifest، ثم استخدم **Verify parts** للفحص أو **Rebuild ZIP** لإنشاء ملف ZIP جديد. هذه الخطوة **لا تفك الضغط** ولا تستبدل ملفًا موجودًا.
-- تعمل واجهة سطر الأوامر على Windows وLinux وmacOS. مثال، بعد إضافة البرنامج إلى `PATH`:
-
-```sh
-project-splitter preview ./my-project --list
-project-splitter pack ./my-project -o ./my-project-parts
-project-splitter join ./my-project-parts/manifest.json -o ./my-project.zip
-```
-
-الحجم الافتراضي للجزء هو **49 MiB** في سطر الأوامر و**100 MiB** في الواجهة الرسومية قبل تغيير الإعدادات. احتفظ بمساحة كافية لكل الأجزاء، وبمساحة إضافية لملف ZIP عند إعادة التجميع.
