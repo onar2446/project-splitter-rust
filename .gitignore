@@ -1,0 +1,10 @@
+/target/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+/dist/
+/package/
+/release-dist/
+/settings.json
+/preferences/
+/ProjectSplitter/settings.json

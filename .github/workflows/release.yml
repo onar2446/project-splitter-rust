@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release (for example v3.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    name: Package / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows MSVC
+            os: windows-latest
+            artifact: windows
+          - name: Linux CLI
+            os: ubuntu-24.04
+            artifact: linux
+          - name: macOS CLI
+            os: macos-latest
+            artifact: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require the tag to match Cargo.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "project-splitter") | .version')"
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "Release tag must match the package version: v$version" >&2
+            exit 1
+          fi
+      - name: Build Windows GUI and CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc --bin project-splitter --bin project-splitter-gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows GUI and CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path package, dist | Out-Null
+          Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/project-splitter.exe' -Destination 'package/project-splitter.exe'
+          Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/project-splitter-gui.exe' -Destination 'package/project-splitter-gui.exe'
+          Compress-Archive -LiteralPath 'package/project-splitter.exe', 'package/project-splitter-gui.exe' -DestinationPath "dist/project-splitter-$env:RELEASE_TAG-windows-x86_64.zip"
+      - name: Build Linux or macOS CLI
+        if: runner.os != 'Windows'
+        shell: bash
+        run: cargo build --locked --release --bin project-splitter
+      - name: Package Linux or macOS CLI
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -s)" in
+            Linux) platform=linux ;;
+            Darwin) platform=macos ;;
+            *) echo "Unsupported platform" >&2; exit 1 ;;
+          esac
+          case "$(uname -m)" in
+            x86_64) arch=x86_64 ;;
+            arm64|aarch64) arch=aarch64 ;;
+            *) echo "Unsupported architecture" >&2; exit 1 ;;
+          esac
+          mkdir package dist
+          install -m 755 target/release/project-splitter package/project-splitter
+          tar -czf "dist/project-splitter-$RELEASE_TAG-$platform-$arch.tar.gz" -C package project-splitter
+      - name: Save release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish archives and checksums
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- *.zip *.tar.gz > SHA256SUMS
+      - name: Create release or upload missing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" > /dev/null 2>&1; then
+            # Deliberately omit --clobber: an existing asset must never be replaced.
+            gh release upload "$RELEASE_TAG" dist/* --repo "$GH_REPO"
+          else
+            gh release create "$RELEASE_TAG" dist/* --repo "$GH_REPO" --verify-tag --generate-notes --title "$RELEASE_TAG"
+          fi
