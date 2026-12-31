@@ -188,3 +188,7 @@ python -B -m unittest discover -s tests -p test_compat.py -v
 
 With the Python implementation supplied, the suite also checks interoperability in both directions. CI runs the Rust-only integration cases on Windows and Linux; Git-dependent cases require Git.
 
+## License
+
+[MIT](LICENSE) © 2026 onar2446
+

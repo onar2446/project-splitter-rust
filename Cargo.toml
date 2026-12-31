@@ -3,6 +3,8 @@ name = "project-splitter"
 version = "3.0.0"
 edition = "2024"
 description = "Split filtered project ZIPs with a smooth cross-platform folder browser"
+license = "MIT"
+repository = "https://github.com/onar2446/project-splitter-rust"
 publish = false
 
 [dependencies]
