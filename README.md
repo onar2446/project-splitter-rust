@@ -20,6 +20,19 @@ Run `project-splitter-gui.exe` from a Windows release or build it below. The des
 
 The GUI starts with **100 MiB parts** and compression **6**. Settings can change these defaults; its compression choices are **0, 1, 6, and 9**.
 
+### Screenshots
+
+![Project Splitter home screen](docs/screenshots/home.png)
+
+<details>
+<summary>Preview, pack, and rebuild screens</summary>
+
+![Preview and pack a project](docs/screenshots/pack.png)
+
+![Verify parts and rebuild a ZIP](docs/screenshots/restore.png)
+
+</details>
+
 ## CLI quick start
 
 These examples assume `project-splitter` is on your `PATH`. For a local build, use `./target/release/project-splitter` on Linux/macOS or `.\target\release\project-splitter.exe` in Windows PowerShell.
