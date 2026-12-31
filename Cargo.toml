@@ -1,6 +1,6 @@
 [package]
 name = "project-splitter"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2024"
 description = "Split filtered project ZIPs with a smooth cross-platform folder browser"
 license = "MIT"
