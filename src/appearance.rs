@@ -8,16 +8,40 @@ use winapi::um::commctrl::*;
 use winapi::um::wingdi::*;
 use winapi::um::winuser::*;
 
-pub const INK: COLORREF = 0x00201c1c;
+pub fn ink() -> COLORREF {
+    if dark_mode() { 0x00eeeae6 } else { 0x00201c1c }
+}
 pub const ACCENT: COLORREF = 0x00207bf4;
-pub const PAGE: COLORREF = 0x00eef2f4;
-pub const HEADER: COLORREF = 0x00f9fbfc;
-pub const MUTED: COLORREF = 0x0062686d;
+pub fn page() -> COLORREF {
+    if dark_mode() { 0x001b1816 } else { 0x00eef2f4 }
+}
+pub fn header() -> COLORREF {
+    if dark_mode() { 0x00231f1c } else { 0x00f9fbfc }
+}
+pub fn muted() -> COLORREF {
+    if dark_mode() { 0x00b7afa9 } else { 0x0062686d }
+}
 pub const WHITE: COLORREF = 0x00ffffff;
-const TRACK: COLORREF = 0x00e2e6e9;
-const EDGE: COLORREF = 0x00ced4d8;
+pub fn track() -> COLORREF {
+    if dark_mode() { 0x003c3530 } else { 0x00e2e6e9 }
+}
+pub fn edge() -> COLORREF {
+    if dark_mode() { 0x00635a52 } else { 0x00ced4d8 }
+}
 const ANIMATION_TIMER: usize = 0x5350;
 const ART_SCALE: i32 = 4;
+static DARK_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn dark_mode() -> bool {
+    DARK_MODE.load(Ordering::Relaxed)
+}
+pub fn set_dark_mode(dark: bool) {
+    DARK_MODE.store(dark, Ordering::Relaxed);
+}
+pub fn surface() -> COLORREF {
+    if dark_mode() { 0x002b2622 } else { WHITE }
+}
+
 static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
 const MOTION_PROPERTY: &[u16] = &[
     83, 112, 108, 105, 116, 116, 101, 114, 77, 111, 116, 105, 111, 110, 0,
@@ -36,8 +60,9 @@ pub unsafe fn window_material(hwnd: HWND) {
             let set: unsafe extern "system" fn(HWND, DWORD, *const i32, DWORD) -> i32 =
                 std::mem::transmute(address);
             set(hwnd, 33, &2, 4);
-            set(hwnd, 35, &(HEADER as i32), 4);
-            set(hwnd, 36, &(INK as i32), 4);
+            set(hwnd, 20, &(dark_mode() as i32), 4);
+            set(hwnd, 35, &(header() as i32), 4);
+            set(hwnd, 36, &(ink() as i32), 4);
         }
         FreeLibrary(module);
     }
@@ -643,6 +668,7 @@ impl ButtonArtwork {
 
 #[derive(PartialEq)]
 struct ButtonFrame {
+    dark: bool,
     size: (i32, i32),
     state: UINT,
     selected: bool,
@@ -700,7 +726,7 @@ struct FieldAppearance {
     combo: bool,
     hover: bool,
     surfaces: [ButtonBuffer; 4],
-    frame: Option<(i32, i32, UINT, bool, bool, bool)>,
+    frame: Option<(i32, i32, UINT, bool, bool, bool, bool)>,
     text: Vec<u16>,
 }
 
@@ -736,7 +762,15 @@ unsafe fn paint_field(hwnd: HWND, dc: HDC, state: &mut FieldAppearance) {
         let focused = enabled
             && (GetFocus() == hwnd
                 || (state.combo && SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0));
-        let key = (width, height, dpi, focused, enabled, state.hover);
+        let key = (
+            width,
+            height,
+            dpi,
+            focused,
+            enabled,
+            state.hover,
+            dark_mode(),
+        );
         let regions = if state.combo {
             let empty = RECT {
                 left: 0,
@@ -775,16 +809,16 @@ unsafe fn paint_field(hwnd: HWND, dc: HDC, state: &mut FieldAppearance) {
         };
         if state.frame != Some(key) {
             let background = if enabled {
-                WHITE
+                surface()
             } else {
-                blend(WHITE, PAGE, 0.5)
+                blend(surface(), page(), 0.5)
             };
             let border = if focused {
                 ACCENT
             } else if state.hover && enabled {
-                blend(EDGE, MUTED, 0.35)
+                blend(edge(), muted(), 0.35)
             } else {
-                EDGE
+                edge()
             };
             let stroke = (if focused { 2.0 } else { 1.0 }) * dpi as f32 / 96.0;
             let radius = (6.0 * dpi as f32 / 96.0)
@@ -812,7 +846,7 @@ unsafe fn paint_field(hwnd: HWND, dc: HDC, state: &mut FieldAppearance) {
                     };
                     let outer = (0.5 - distance).clamp(0.0, 1.0);
                     let inner = (0.5 - distance - stroke).clamp(0.0, 1.0);
-                    let color = blend(PAGE, blend(border, background, inner), outer);
+                    let color = blend(page(), blend(border, background, inner), outer);
                     *pixel = ((color & 255) << 16) | (color & 0x00ff00) | ((color >> 16) & 255);
                 }
             }
@@ -842,7 +876,7 @@ unsafe fn paint_field(hwnd: HWND, dc: HDC, state: &mut FieldAppearance) {
                 SelectObject(dc, font as _);
             }
             SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, if enabled { INK } else { MUTED });
+            SetTextColor(dc, if enabled { ink() } else { muted() });
             let mut text_rect = info.rcItem;
             text_rect.left = text_rect.left.max(pad + 2);
             text_rect.right = text_rect.right.min(info.rcButton.left - pad);
@@ -868,11 +902,11 @@ unsafe fn paint_field(hwnd: HWND, dc: HDC, state: &mut FieldAppearance) {
             let cy = (info.rcButton.top + info.rcButton.bottom) as f32 / 2.0;
             let unit = dpi as f32 / 96.0;
             let half = 3.5 * unit;
-            let color = if enabled { MUTED } else { EDGE };
+            let color = if enabled { muted() } else { edge() };
             let background = if enabled {
-                WHITE
+                surface()
             } else {
-                blend(WHITE, PAGE, 0.5)
+                blend(surface(), page(), 0.5)
             };
             for y in (cy - 3.0 * unit).floor() as i32..=(cy + 3.0 * unit).ceil() as i32 {
                 for x in (cx - 5.0 * unit).floor() as i32..=(cx + 5.0 * unit).ceil() as i32 {
@@ -1168,6 +1202,7 @@ pub unsafe fn paint_button(item: &DRAWITEMSTRUCT, font: HFONT, selected: bool, p
             (*reference).value()
         };
         let frame = ButtonFrame {
+            dark: dark_mode(),
             size: (width, height),
             state: item.itemState,
             selected,
@@ -1226,25 +1261,25 @@ pub unsafe fn paint_button(item: &DRAWITEMSTRUCT, font: HFONT, selected: bool, p
         fill(
             high_dc,
             &high_rect(item.rcItem),
-            if segment { TRACK } else { PAGE },
+            if segment { track() } else { page() },
         );
         let [hover, press] = if disabled { [0.0; 2] } else { motion };
         let base = if disabled {
-            0x00edeae8
+            track()
         } else if primary {
             ACCENT
         } else if segment && !selected {
-            TRACK
+            track()
         } else {
-            WHITE
+            surface()
         };
         let background = blend(
             blend(
                 base,
-                if primary { 0x001b6de2 } else { 0x00e8edf0 },
+                if primary { 0x001b6de2 } else { track() },
                 hover * 0.7,
             ),
-            if primary { 0x00145ac7 } else { 0x00d8dddf },
+            if primary { 0x00145ac7 } else { edge() },
             press * 0.6,
         );
         let mut rect = item.rcItem;
@@ -1254,7 +1289,7 @@ pub unsafe fn paint_button(item: &DRAWITEMSTRUCT, font: HFONT, selected: bool, p
         let mut shadow = rect;
         OffsetRect(&mut shadow, 0, 1);
         if !disabled && (!segment || selected) {
-            round(shadow, 0x00e2dfdc, 0x00e2dfdc, scale(14));
+            round(shadow, track(), track(), scale(14));
         }
         round(
             rect,
@@ -1262,7 +1297,7 @@ pub unsafe fn paint_button(item: &DRAWITEMSTRUCT, font: HFONT, selected: bool, p
             if primary || segment && !selected {
                 background
             } else {
-                EDGE
+                edge()
             },
             scale(14),
         );
@@ -1286,11 +1321,11 @@ pub unsafe fn paint_button(item: &DRAWITEMSTRUCT, font: HFONT, selected: bool, p
         artwork.downsample();
         SetBkMode(dc, TRANSPARENT as i32);
         let foreground = if disabled {
-            MUTED
+            muted()
         } else if primary {
             WHITE
         } else {
-            INK
+            ink()
         };
         SetTextColor(dc, foreground);
         let old_font = SelectObject(dc, font as _);
@@ -1433,8 +1468,8 @@ impl Activity {
     pub unsafe fn paint(&self, item: &DRAWITEMSTRUCT) {
         unsafe {
             let width = item.rcItem.right;
-            fill(item.hDC, &item.rcItem, PAGE);
-            rounded(item.hDC, item.rcItem, TRACK, TRACK, 8);
+            fill(item.hDC, &item.rcItem, page());
+            rounded(item.hDC, item.rcItem, track(), track(), 8);
             if self.running {
                 let segment = (width / 3).max(12);
                 let x = if self.motion {

@@ -10,6 +10,7 @@ use tempfile::NamedTempFile;
 #[serde(default)]
 pub struct Settings {
     pub reduce_motion: bool,
+    pub dark_mode: bool,
     pub show_splash: bool,
     pub part_mib: u64,
     pub compression: u32,
@@ -21,6 +22,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             reduce_motion: false,
+            dark_mode: false,
             show_splash: true,
             part_mib: 100,
             compression: 6,
@@ -166,6 +168,7 @@ mod tests {
     fn serialization_preserves_paths_and_exclude_lines() {
         let settings = Settings {
             reduce_motion: true,
+            dark_mode: true,
             show_splash: false,
             part_mib: 256,
             compression: 9,

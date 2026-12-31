@@ -83,6 +83,101 @@ def find_process_window(process_id, class_name='ProjectSplitterDesktop'):
 
 @unittest.skipUnless(os.name == 'nt', 'Native Windows UI')
 class DesktopTest(unittest.TestCase):
+    def test_dark_mode_save_reset_and_restart(self):
+        from PIL import Image
+        gdi = c.WinDLL('gdi32')
+        gdi.CreateCompatibleDC.argtypes = [w.HDC]
+        gdi.CreateCompatibleDC.restype = w.HDC
+        gdi.CreateCompatibleBitmap.argtypes = [w.HDC, c.c_int, c.c_int]
+        gdi.CreateCompatibleBitmap.restype = w.HBITMAP
+        gdi.SelectObject.argtypes = [w.HDC, w.HANDLE]
+        gdi.SelectObject.restype = w.HANDLE
+        gdi.GetBitmapBits.argtypes = [w.HBITMAP, w.LONG, c.c_void_p]
+        gdi.DeleteObject.argtypes = [w.HANDLE]
+        gdi.DeleteDC.argtypes = [w.HDC]
+        u.GetDC.argtypes = [w.HWND]
+        u.GetDC.restype = w.HDC
+        u.ReleaseDC.argtypes = [w.HWND, w.HDC]
+        u.PrintWindow.argtypes = [w.HWND, w.HDC, w.UINT]
+        with tempfile.TemporaryDirectory(prefix='splitter-theme-') as directory:
+            root = Path(directory)
+            settings = root / 'settings.json'
+            # An existing pre-theme settings file must still open in light mode.
+            settings.write_text(json.dumps({'reduce_motion': True, 'show_splash': False,
+                                           'output_folder': str(root)}), encoding='utf-8')
+            env = dict(os.environ, PROJECT_SPLITTER_SETTINGS_PATH=str(settings))
+            process = None
+            def launch():
+                nonlocal process, hwnd
+                process = subprocess.Popen([str(EXE)], env=env)
+                hwnd = until(lambda: find_process_window(process.pid))
+                until(lambda: u.IsWindowVisible(hwnd))
+                u.SendMessageW(hwnd, 0x111, 170, 0)
+            def control(id):
+                return u.GetDlgItem(u.GetDlgItem(hwnd, 304), id)
+            def choose(dark):
+                u.SendMessageW(control(429), 0x14E, int(dark), 0)
+                # CB_SETCURSEL is silent; native selection sends CBN_SELCHANGE.
+                u.SendMessageW(hwnd, 0x111, 429 | (1 << 16), control(429))
+            def click(id):
+                u.SendMessageW(control(id), 0xF5, 0, 0)
+            def image():
+                rect = w.RECT()
+                u.GetWindowRect(hwnd, c.byref(rect))
+                width, height = rect.right - rect.left, rect.bottom - rect.top
+                dc = u.GetDC(hwnd)
+                memory = gdi.CreateCompatibleDC(dc)
+                bitmap = gdi.CreateCompatibleBitmap(dc, width, height)
+                previous = gdi.SelectObject(memory, bitmap)
+                try:
+                    self.assertTrue(u.PrintWindow(hwnd, memory, 2))
+                    data = c.create_string_buffer(width * height * 4)
+                    self.assertEqual(gdi.GetBitmapBits(bitmap, len(data), data), len(data))
+                    return Image.frombytes('RGB', (width, height), data.raw, 'raw', 'BGRX')
+                finally:
+                    gdi.SelectObject(memory, previous)
+                    gdi.DeleteObject(bitmap)
+                    gdi.DeleteDC(memory)
+                    u.ReleaseDC(hwnd, dc)
+            def background():
+                origin, rect = w.POINT(), w.RECT()
+                u.ClientToScreen(hwnd, c.byref(origin))
+                u.GetWindowRect(hwnd, c.byref(rect))
+                scale = u.GetDpiForWindow(hwnd) / 96
+                return image().getpixel((origin.x - rect.left + int(8 * scale),
+                                         origin.y - rect.top + int(150 * scale)))
+            def close():
+                u.PostMessageW(hwnd, 0x10, 0, 0)
+                process.wait(timeout=5)
+            hwnd = None
+            try:
+                launch()
+                self.assertEqual(u.SendMessageW(control(429), 0x147, 0, 0), 0)
+                light = background()
+                self.assertGreater(min(light), 200)
+                choose(True)
+                until(lambda: max(background()) < 60)
+                dark = background()
+                self.assertTrue(json.loads(settings.read_text())['dark_mode'])
+                click(418)
+                self.assertEqual(u.SendMessageW(control(429), 0x147, 0, 0), 0)
+                self.assertEqual(background(), dark, 'Reset must not change the saved theme')
+                self.assertTrue(json.loads(settings.read_text())['dark_mode'])
+                close()
+                launch()
+                self.assertEqual(u.SendMessageW(control(429), 0x147, 0, 0), 1)
+                self.assertEqual(background(), dark, 'Saved theme must survive restart')
+                # Only a cropped application window is retained for visual review.
+                image().save(Path(tempfile.gettempdir()) / 'splitter-dark-settings-review.png')
+                choose(False)
+                self.assertFalse(json.loads(settings.read_text())['dark_mode'])
+                self.assertEqual(background(), light)
+                close()
+            finally:
+                if process is not None and process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+
     def test_archive_workflows_and_safety(self):
         with tempfile.TemporaryDirectory(prefix='splitter-desktop-') as directory:
             root = Path(directory)
@@ -146,7 +241,7 @@ class DesktopTest(unittest.TestCase):
                         121: (101, 103, 110, 111),
                         122: (102, 104, 112, 113),
                         135: (161, 162, 163),
-                        170: (409, 411, 413, 416, 417, 418),
+                        170: (409, 411, 413, 416, 417, 418, 428, 429, 430),
                     }
                     for owner, ids in expected.items():
                         for id in ids:
@@ -607,7 +702,7 @@ class DesktopTest(unittest.TestCase):
                 capture('project-splitter-settings-compact.png')
                 page_rect = w.RECT()
                 u.GetWindowRect(u.GetDlgItem(hwnd, 304), c.byref(page_rect))
-                for id in (404, 406, 409, 411, 413, 414, 416, 417, 418, 419):
+                for id in (404, 406, 409, 411, 413, 414, 416, 417, 418, 419, 428, 429, 430):
                     rect = w.RECT()
                     u.GetWindowRect(control(id), c.byref(rect))
                     self.assertGreaterEqual(rect.left, page_rect.left)

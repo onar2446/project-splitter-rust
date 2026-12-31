@@ -6,7 +6,7 @@ use winapi::um::libloaderapi::GetModuleHandleW;
 use winapi::um::wingdi::*;
 use winapi::um::winuser::*;
 
-use crate::appearance::{self, ACCENT, INK, MUTED, PAGE};
+use crate::appearance::{self, ACCENT, ink, muted, page};
 
 const TIMER: usize = 1;
 const BRANDING_MS: UINT = 650;
@@ -162,7 +162,7 @@ unsafe fn paint(hwnd: HWND, state: &Splash) {
         let saved = SaveDC(dc);
         let mut client: RECT = zeroed();
         GetClientRect(hwnd, &mut client);
-        appearance::fill(dc, &client, PAGE);
+        appearance::fill(dc, &client, page());
         let edge = RECT {
             left: client.left,
             top: client.top,
@@ -216,12 +216,12 @@ unsafe fn paint(hwnd: HWND, state: &Splash) {
                     right: cx + state.px(right),
                     bottom: cy + state.px(bottom),
                 },
-                PAGE,
+                page(),
             );
         }
 
         SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, INK);
+        SetTextColor(dc, ink());
         SelectObject(dc, state.title_font as _);
         let mut title = RECT {
             left: state.px(24.0),
@@ -236,7 +236,7 @@ unsafe fn paint(hwnd: HWND, state: &Splash) {
             &mut title,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
-        SetTextColor(dc, MUTED);
+        SetTextColor(dc, muted());
         SelectObject(dc, state.font as _);
         let mut subtitle = RECT {
             left: state.px(24.0),
@@ -256,7 +256,7 @@ unsafe fn paint(hwnd: HWND, state: &Splash) {
         let x = (close.left + close.right) / 2;
         let y = (close.top + close.bottom) / 2;
         let r = state.px(4.0);
-        let pen = CreatePen(PS_SOLID as i32, state.px(1.0).max(1), MUTED);
+        let pen = CreatePen(PS_SOLID as i32, state.px(1.0).max(1), muted());
         let previous_pen = SelectObject(dc, pen as _);
         MoveToEx(dc, x - r, y - r, null_mut());
         LineTo(dc, x + r + 1, y + r + 1);

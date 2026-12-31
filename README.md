@@ -18,6 +18,7 @@ Run `project-splitter-gui.exe` from a Windows release or build it below. The des
 3. Send **every numbered part and `manifest.json`** together.
 4. In **Check / rebuild**, select the manifest. Use **Verify parts** to check the download or **Rebuild ZIP** to create a new ZIP file.
 
+**Dark mode:** open **Settings**, set **Dark mode** to **On**. The theme changes immediately, is saved, and is restored next time. Choose **Off** to return to the light theme.
 The GUI starts with **100 MiB parts** and compression **6**. Settings can change these defaults; its compression choices are **0, 1, 6, and 9**.
 
 ### Screenshots

@@ -101,6 +101,9 @@ const SETTINGS_FOLDER_LABEL: i32 = 424;
 const SETTINGS_FOLDER_HINT: i32 = 425;
 const SETTINGS_EXCLUDES_HINT: i32 = 426;
 const SETTINGS_SAVE_HINT: i32 = 427;
+const SETTINGS_THEME_LABEL: i32 = 428;
+const SETTINGS_THEME: i32 = 429;
+const SETTINGS_THEME_HINT: i32 = 430;
 const MIB: u64 = 1024 * 1024;
 const FOCUS_CHANGED: UINT = WM_APP + 1;
 const VIEWPORT_SUBCLASS: usize = 0x5356;
@@ -577,6 +580,19 @@ impl App {
             );
             self.control(SETTINGS_INTRO, "STATIC", "Choose your preferences and packing defaults. Save to apply them now and next time.", SS_LEFT);
             self.control(SETTINGS_GENERAL, "STATIC", "General", SS_LEFT);
+            self.control(SETTINGS_THEME_LABEL, "STATIC", "Dark mode", SS_LEFT);
+            self.control(
+                SETTINGS_THEME,
+                "COMBOBOX",
+                "",
+                WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+            );
+            self.control(
+                SETTINGS_THEME_HINT,
+                "STATIC",
+                "Changes apply and save immediately.",
+                SS_LEFT,
+            );
             self.control(SETTINGS_MOTION_LABEL, "STATIC", "Animation", SS_LEFT);
             self.control(
                 SETTINGS_MOTION,
@@ -690,6 +706,7 @@ impl App {
                 );
             }
             for (id, labels) in [
+                (SETTINGS_THEME, &["Off", "On"][..]),
                 (SETTINGS_MOTION, &["System", "Off"][..]),
                 (SETTINGS_SPLASH, &["Show", "Skip"][..]),
                 (
@@ -738,6 +755,12 @@ impl App {
     fn fill_settings(&self, settings: &Settings) {
         unsafe {
             SendMessageW(
+                self.controls[&SETTINGS_THEME],
+                CB_SETCURSEL,
+                settings.dark_mode as WPARAM,
+                0,
+            );
+            SendMessageW(
                 self.controls[&SETTINGS_MOTION],
                 CB_SETCURSEL,
                 settings.reduce_motion as WPARAM,
@@ -771,8 +794,64 @@ impl App {
         );
     }
 
+    unsafe fn apply_theme(&mut self) {
+        unsafe {
+            appearance::set_dark_mode(self.settings.dark_mode);
+            let state = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut WindowState;
+            if !state.is_null() {
+                for (slot, color) in [
+                    (&mut (*state).brush, appearance::page()),
+                    (&mut (*state).header_brush, appearance::header()),
+                    (&mut (*state).input_brush, appearance::surface()),
+                ] {
+                    let replacement = CreateSolidBrush(color);
+                    if !replacement.is_null() {
+                        DeleteObject(*slot as _);
+                        *slot = replacement;
+                    }
+                }
+                // Layered pages retain a redirected bitmap. Renew it so the new
+                // palette reaches the page surface, not just the parent header.
+                for &page in &self.pages {
+                    if page.is_null() {
+                        continue;
+                    }
+                    let style = GetWindowLongPtrW(page, GWL_EXSTYLE);
+                    SetWindowLongPtrW(page, GWL_EXSTYLE, style & !(WS_EX_LAYERED as isize));
+                    SetWindowLongPtrW(page, GWL_EXSTYLE, style);
+                    SetLayeredWindowAttributes(page, 0, 255, LWA_ALPHA);
+                }
+                if let Some(composer) = (*state).composer.borrow_mut().as_mut() {
+                    composer.refresh_surfaces();
+                }
+                for &page in &self.pages {
+                    if !page.is_null() {
+                        RedrawWindow(
+                            page,
+                            null(),
+                            null_mut(),
+                            RDW_INVALIDATE
+                                | RDW_ERASE
+                                | RDW_FRAME
+                                | RDW_ALLCHILDREN
+                                | RDW_UPDATENOW,
+                        );
+                    }
+                }
+            }
+            appearance::window_material(self.hwnd);
+            RedrawWindow(
+                self.hwnd,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+            );
+        }
+    }
+
     unsafe fn apply_settings(&mut self) {
         unsafe {
+            self.apply_theme();
             appearance::set_reduced_motion(self.settings.reduce_motion);
             self.activity.motion = appearance::motion_enabled();
             for &control in self.controls.values() {
@@ -815,6 +894,8 @@ impl App {
 
     fn settings_draft(&self) -> Result<Settings> {
         let selection = |id| unsafe { SendMessageW(self.controls[&id], CB_GETCURSEL, 0, 0) };
+        let theme = selection(SETTINGS_THEME);
+        ensure!(matches!(theme, 0 | 1), "Choose On or Off for dark mode.");
         let motion = selection(SETTINGS_MOTION);
         let splash = selection(SETTINGS_SPLASH);
         ensure!(
@@ -829,6 +910,7 @@ impl App {
             .get(selection(SETTINGS_COMPRESSION) as usize)
             .context("Choose a compression level.")?;
         let settings = Settings {
+            dark_mode: theme == 1,
             reduce_motion: motion == 1,
             show_splash: splash == 0,
             part_mib: self
@@ -844,6 +926,26 @@ impl App {
         };
         settings.validate()?;
         Ok(settings)
+    }
+
+    unsafe fn update_theme(&mut self) {
+        unsafe {
+            let selected = SendMessageW(self.controls[&SETTINGS_THEME], CB_GETCURSEL, 0, 0);
+            if !matches!(selected, 0 | 1) {
+                return;
+            }
+            self.settings.dark_mode = selected == 1;
+            self.apply_theme();
+            let status = if self.settings_load_error.is_some() {
+                "Dark mode applied. Fix the settings file before saving.".to_owned()
+            } else {
+                match self.settings.save() {
+                    Ok(()) => "Dark mode saved.".to_owned(),
+                    Err(error) => format!("Dark mode applied, but could not be saved: {error:#}"),
+                }
+            };
+            self.set(SETTINGS_STATUS, &status);
+        }
     }
 
     unsafe fn save_settings(&mut self) {
@@ -1218,12 +1320,19 @@ impl App {
             let settings_x = (width - settings_width) / 2;
             let column = (settings_width - 40) / 2;
             let second = settings_x + column + 40;
-            place(SETTINGS_TITLE, settings_x, 163, settings_width, 38);
-            place(SETTINGS_INTRO, settings_x, 209, settings_width, 38);
+            place(SETTINGS_TITLE, settings_x, 163, column, 38);
+            place(SETTINGS_INTRO, settings_x, 209, column, 44);
             place(SETTINGS_GENERAL, settings_x, 257, column, 26);
             place(SETTINGS_ARCHIVE, second, 257, column, 26);
             let label_width = 146;
             for (label, input, hint, cx, cy) in [
+                (
+                    SETTINGS_THEME_LABEL,
+                    SETTINGS_THEME,
+                    SETTINGS_THEME_HINT,
+                    second,
+                    163,
+                ),
                 (
                     SETTINGS_MOTION_LABEL,
                     SETTINGS_MOTION,
@@ -1724,6 +1833,10 @@ impl App {
                 self.refresh_files();
                 return;
             }
+            if id == SETTINGS_THEME && notification == CBN_SELCHANGE {
+                self.update_theme();
+                return;
+            }
             if notification != BN_CLICKED {
                 return;
             }
@@ -1901,7 +2014,7 @@ fn page_index(id: i32) -> Option<usize> {
     match id {
         HOME_TITLE..=HOME_SAFETY => Some(0),
         GUIDE_TITLE..=GUIDE_RESTORE => Some(2),
-        SETTINGS_TITLE..=SETTINGS_SAVE_HINT => Some(3),
+        SETTINGS_TITLE..=SETTINGS_THEME_HINT => Some(3),
         PROJECT..=FILTER_LABEL if !matches!(id, TAB_PACK | TAB_RESTORE) => Some(1),
         _ => None,
     }
@@ -2141,6 +2254,7 @@ unsafe extern "system" fn window_proc(
                 let id = (wparam & 0xffff) as i32;
                 let notification = ((wparam >> 16) & 0xffff) as u16;
                 if notification == BN_CLICKED
+                    || (id == SETTINGS_THEME && notification == CBN_SELCHANGE)
                     || (matches!(id, FILTER | PROJECT | EXCLUDES) && notification == EN_CHANGE)
                 {
                     let changing = notification == BN_CLICKED
@@ -2253,47 +2367,54 @@ unsafe extern "system" fn window_proc(
                 1
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-                SetBkColor(wparam as HDC, appearance::WHITE);
-                SetTextColor(wparam as HDC, appearance::INK);
+                SetBkColor(wparam as HDC, appearance::surface());
+                SetTextColor(wparam as HDC, appearance::ink());
                 (*pointer).input_brush as LRESULT
             }
             WM_CTLCOLORSTATIC => {
                 let mut class = [0u16; 16];
                 GetClassNameW(lparam as HWND, class.as_mut_ptr(), class.len() as i32);
                 if class.starts_with(&['E' as u16, 'd' as u16, 'i' as u16, 't' as u16, 0]) {
-                    SetBkColor(wparam as HDC, appearance::WHITE);
-                    SetTextColor(wparam as HDC, appearance::INK);
+                    SetBkColor(wparam as HDC, appearance::surface());
+                    SetTextColor(wparam as HDC, appearance::ink());
                     return (*pointer).input_brush as LRESULT;
                 }
                 let id = GetDlgCtrlID(lparam as HWND);
                 let header = matches!(id, 200 | 201);
                 SetBkMode(wparam as HDC, TRANSPARENT as i32);
                 let color = if id == 200 {
-                    appearance::INK
+                    appearance::ink()
                 } else if id == 201 {
-                    appearance::MUTED
+                    appearance::muted()
                 } else if id == STATUS {
                     let mut label = [0u16; 32];
                     GetWindowTextW(lparam as HWND, label.as_mut_ptr(), label.len() as i32);
                     if label.starts_with(&['O' as u16, 'p' as u16])
                         || label.starts_with(&['C' as u16, 'h' as u16])
                     {
-                        RGB(176, 55, 40)
+                        if appearance::dark_mode() {
+                            RGB(255, 150, 135)
+                        } else {
+                            RGB(176, 55, 40)
+                        }
                     } else {
                         appearance::ACCENT
                     }
                 } else if matches!(
                     id,
-                    201 | FOOTNOTE | FILTER_LABEL | SETTINGS_INTRO | SETTINGS_MOTION_HINT
-                        ..=SETTINGS_SAVE_HINT
+                    201 | FOOTNOTE
+                        | FILTER_LABEL
+                        | SETTINGS_INTRO
+                        | SETTINGS_THEME_HINT
+                        | SETTINGS_MOTION_HINT..=SETTINGS_SAVE_HINT
                 ) {
-                    appearance::MUTED
+                    appearance::muted()
                 } else {
-                    appearance::INK
+                    appearance::ink()
                 };
                 SetTextColor(wparam as HDC, color);
                 if id == LOG {
-                    SetBkColor(wparam as HDC, appearance::WHITE);
+                    SetBkColor(wparam as HDC, appearance::surface());
                     (*pointer).input_brush as LRESULT
                 } else if header {
                     (*pointer).header_brush as LRESULT
@@ -2406,9 +2527,9 @@ pub fn run() {
             DEFAULT_PITCH,
             wide("Segoe UI").as_ptr(),
         );
-        let brush = CreateSolidBrush(appearance::PAGE);
-        let header_brush = CreateSolidBrush(appearance::HEADER);
-        let input_brush = CreateSolidBrush(appearance::WHITE);
+        let brush = CreateSolidBrush(appearance::page());
+        let header_brush = CreateSolidBrush(appearance::header());
+        let input_brush = CreateSolidBrush(appearance::surface());
         let (settings, settings_load_error) = match Settings::load() {
             Ok(settings) => (settings, None),
             Err(error) => (

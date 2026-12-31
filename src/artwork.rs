@@ -8,7 +8,7 @@ const RESTORE: &[u8] = include_bytes!("../assets/restore.bmp");
 
 pub struct Gallery {
     buffers: [crate::appearance::ButtonBuffer; 2],
-    sizes: [(i32, i32); 2],
+    sizes: [(i32, i32, bool); 2],
 }
 
 impl Gallery {
@@ -18,14 +18,18 @@ impl Gallery {
                 crate::appearance::ButtonBuffer::new(),
                 crate::appearance::ButtonBuffer::new(),
             ],
-            sizes: [(0, 0); 2],
+            sizes: [(0, 0, false); 2],
         }
     }
 
     pub unsafe fn paint(&mut self, item: &DRAWITEMSTRUCT, restore: bool) {
         unsafe {
             let index = restore as usize;
-            let size = (item.rcItem.right, item.rcItem.bottom);
+            let size = (
+                item.rcItem.right,
+                item.rcItem.bottom,
+                crate::appearance::dark_mode(),
+            );
             if size.0 <= 0 || size.1 <= 0 {
                 return;
             }
@@ -57,7 +61,7 @@ unsafe fn render(item: &DRAWITEMSTRUCT, restore: bool) {
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 24;
         info.bmiHeader.biCompression = BI_RGB;
-        crate::appearance::fill(item.hDC, &item.rcItem, crate::appearance::PAGE);
+        crate::appearance::fill(item.hDC, &item.rcItem, crate::appearance::page());
         let width = item.rcItem.right;
         let height = item.rcItem.bottom;
         let w = width.min(height * 720 / 320);
